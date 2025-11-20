@@ -1,0 +1,128 @@
+from telegram import Update, ReplyKeyboardMarkup, ReplyKeyboardRemove
+from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes, ConversationHandler
+
+# Состояния
+AGE, GENDER, SAD, DAD, STAGE, DM, TARGET_ORGAN, SMOKE, CHOLESTEROL, OTHER_RISK = range(10)
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(
+        "Привет! Это бот для оценки сердечно-сосудистого риска при артериальной гипертонии по Российским рекомендациям 2024.\n"
+        "Ответьте на вопросы — займёт 2 минуты.\n/start — начать заново"
+    )
+    await update.message.reply_text("Ваш возраст?")
+    return AGE
+
+async def age(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data['age'] = update.message.text
+    keyboard = [['Мужской'], ['Женский']]
+    await update.message.reply_text("Ваш пол?", reply_markup=ReplyKeyboardMarkup(keyboard, one_time_keyboard=True))
+    return GENDER
+
+async def gender(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data['gender'] = update.message.text
+    await update.message.reply_text("Систолическое АД (верхнее) сегодня?")
+    return SAD
+
+async def sad(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data['sad'] = update.message.text
+    await update.message.reply_text("Диастолическое АД (нижнее) сегодня?")
+    return DAD
+
+async def dad(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data['dad'] = update.message.text
+    keyboard = [['I стадия'], ['II стадия'], ['III стадия'], ['Не знаю']]
+    await update.message.reply_text("Стадия гипертонической болезни?", reply_markup=ReplyKeyboardMarkup(keyboard, one_time_keyboard=True))
+    return STAGE
+
+async def stage(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data['stage'] = update.message.text
+    keyboard = [['Да'], ['Нет']]
+    await update.message.reply_text("Есть ли сахарный диабет?", reply_markup=ReplyKeyboardMarkup(keyboard, one_time_keyboard=True))
+    return DM
+
+async def dm(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data['dm'] = update.message.text
+    keyboard = [['Да'], ['Нет']]
+    await update.message.reply_text("Есть ли поражение органов-мишеней (ХБП 3+, ГЛЖ, ПОМ и т.д.)?", reply_markup=ReplyKeyboardMarkup(keyboard, one_time_keyboard=True))
+    return TARGET_ORGAN
+
+async def target_organ(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data['organ'] = update.message.text
+    keyboard = [['Да'], ['Нет']]
+    await update.message.reply_text("Курите?", reply_markup=ReplyKeyboardMarkup(keyboard, one_time_keyboard=True))
+    return SMOKE
+
+async def smoke(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data['smoke'] = update.message.text
+    keyboard = [['Да'], ['Нет'], ['Не знаю']]
+    await update.message.reply_text("Холестерин повышен?", reply_markup=ReplyKeyboardMarkup(keyboard, one_time_keyboard=True))
+    return CHOLESTEROL
+
+async def cholesterol(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data['chol'] = update.message.text
+    keyboard = [['Да'], ['Нет']]
+    await update.message.reply_text("Есть другие факторы риска (ожирение, малоподвижность)?", reply_markup=ReplyKeyboardMarkup(keyboard, one_time_keyboard=True))
+    return OTHER_RISK
+
+async def final(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    data = context.user_data
+    stage = data.get('stage', 'Не знаю')
+    sad = int(data.get('sad', 0)) if data.get('sad', '').isdigit() else 0
+    dm = data.get('dm') == 'Да'
+    organ = data.get('organ') == 'Да'
+    other = update.message.text == 'Да'
+
+    # Логика по таблице
+    if stage == "III стадия" or dm or organ:
+        risk_level = 4
+        risk_text = "🔴 Очень высокий риск (риск 4)"
+        advice = "НЕМЕДЛЕННО к врачу! Высокая вероятность инфаркта/инсульта в ближайший год."
+    elif stage == "II стадия":
+        risk_level = 3
+        risk_text = "🟠 Высокий риск (риск 3)"
+        advice = "Срочно к кардиологу! Начать/усилить терапию."
+    elif stage == "I стадия":
+        if sad >= 180:
+            risk_level = 3
+            risk_text = "🟠 Высокий риск (риск 3)"
+        elif 160 <= sad <= 179:
+            risk_level = 2
+            risk_text = "🟡 Умеренный риск (риск 2)"
+        else:
+            risk_level = 1 if not other else 2
+            risk_text = "🟢 Низкий риск (риск 1)" if risk_level == 1 else "🟡 Умеренный риск (риск 2)"
+        advice = "Контроль АД, изменение образа жизни. При риске 2-3 — консультация врача."
+    else:
+        risk_text = "🟡 Данные недостаточно — обратитесь к врачу"
+        advice = "Нужно уточнить стадию ГБ"
+
+    await update.message.reply_text(
+        f"Результат оценки:\n{risk_text}\n\n"
+        f"{advice}\n\n"
+        "Это ориентировочная оценка по Российским рекомендациям. Не заменяет врача!",
+        reply_markup=ReplyKeyboardRemove()
+    )
+    return ConversationHandler.END
+
+# Запуск
+app = Application.builder().token("8291526117:AAEf2C4OwnWHbZkNO0RqJsAtr5OPl1deibw").build()
+
+conv = ConversationHandler(
+    entry_points=[CommandHandler('start', start)],
+    states={
+        AGE: [MessageHandler(filters.TEXT & ~filters.COMMAND, age)],
+        GENDER: [MessageHandler(filters.TEXT & ~filters.COMMAND, gender)],
+        SAD: [MessageHandler(filters.TEXT & ~filters.COMMAND, sad)],
+        DAD: [MessageHandler(filters.TEXT & ~filters.COMMAND, dad)],
+        STAGE: [MessageHandler(filters.TEXT & ~filters.COMMAND, stage)],
+        DM: [MessageHandler(filters.TEXT & ~filters.COMMAND, dm)],
+        TARGET_ORGAN: [MessageHandler(filters.TEXT & ~filters.COMMAND, target_organ)],
+        SMOKE: [MessageHandler(filters.TEXT & ~filters.COMMAND, smoke)],
+        CHOLESTEROL: [MessageHandler(filters.TEXT & ~filters.COMMAND, cholesterol)],
+        OTHER_RISK: [MessageHandler(filters.TEXT & ~filters.COMMAND, final)],
+    },
+    fallbacks=[]
+)
+
+app.add_handler(conv)
+app.run_polling()
